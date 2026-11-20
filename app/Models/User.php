@@ -27,11 +27,17 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $updated_at
  */
 #[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
+#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token', 'balance_nano'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
+
+    /** Match the column defaults so a freshly created model has them too. */
+    protected $attributes = [
+        'is_admin' => false,
+        'balance_nano' => 0,
+    ];
 
     /**
      * Get the attributes that should be cast.

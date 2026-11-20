@@ -3,6 +3,8 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use App\Services\Billing\Ledger;
+use App\Support\Nanodollars;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
@@ -28,6 +30,9 @@ class DatabaseSeeder extends Seeder
                 'email_verified_at' => now(),
                 'is_admin' => $isAdmin,
             ])->save();
+
+            // Starting credits so reviewers can generate straight away.
+            app(Ledger::class)->purchase($user, Nanodollars::fromUsd('5.00'));
         }
 
         return $user;

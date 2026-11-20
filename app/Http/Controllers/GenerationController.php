@@ -7,6 +7,7 @@ namespace App\Http\Controllers;
 use App\Actions\CreateGeneration;
 use App\Http\Presenters\GenerationPresenter;
 use App\Http\Requests\GenerationRequest;
+use App\Services\Billing\InsufficientBalanceException;
 use App\Services\Pricing\CostCalculator;
 use App\Services\Pricing\PricingCatalog;
 use App\Services\Pricing\PricingUnavailableException;
@@ -58,7 +59,13 @@ final class GenerationController extends Controller
             $current,
         );
 
-        return response()->json(GenerationPresenter::estimate($estimate));
+        $balance = $request->user()->balance_nano;
+
+        return response()->json([
+            ...GenerationPresenter::estimate($estimate),
+            // Compared on the server so the front end never handles money values.
+            'can_afford' => $balance >= $estimate->chargeMaxNano,
+        ]);
     }
 
     public function store(GenerationRequest $request, CreateGeneration $create): RedirectResponse
@@ -69,6 +76,8 @@ final class GenerationController extends Controller
             Inertia::flash('toast', ['type' => 'error', 'message' => $e->getMessage()]);
 
             return back();
+        } catch (InsufficientBalanceException $e) {
+            return back()->withErrors(['balance' => $e->getMessage()]);
         }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Generation submitted. You are only charged if it succeeds.']);

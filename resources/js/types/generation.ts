@@ -18,6 +18,7 @@ export type EstimateLine = {
 export type Estimate = {
     price: PriceRange;
     breakdown: EstimateLine[];
+    can_afford: boolean;
 };
 
 export type GenerationStatus =

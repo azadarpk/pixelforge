@@ -4,6 +4,7 @@ use App\Enums\GenerationStatus;
 use App\Jobs\SubmitGenerationToPixelforge;
 use App\Models\Generation;
 use App\Models\User;
+use App\Services\Billing\Ledger;
 use App\Services\Pricing\PricingCatalog;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -14,6 +15,8 @@ beforeEach(function () {
     config(['services.pixelforge.base_url' => 'https://pixelforge.test/v1']);
     Cache::put(PricingCatalog::CACHE_KEY, pixelforgePricing(), 600);
     $this->user = User::factory()->create();
+    app(Ledger::class)->purchase($this->user, 1_000_000_000); // $1.00
+    $this->user->refresh();
 });
 
 function validInput(array $overrides = []): array
@@ -34,7 +37,8 @@ it('estimates the worked example on the server', function () {
         ->assertJsonPath('price.max', '$0.4673')
         ->assertJsonPath('price.exact', '$0.357781250 – $0.467343750')
         ->assertJsonPath('breakdown.0.tokens', '85 – 115')
-        ->assertJsonPath('breakdown.1.tokens', '1,530');
+        ->assertJsonPath('breakdown.1.tokens', '1,530')
+        ->assertJsonPath('can_afford', true);
 });
 
 it('validates like Pixelforge does', function (array $input, string $field) {

@@ -42,7 +42,7 @@ final class CreateGeneration
         // The row exists before we ever call Pixelforge, so a webhook that beats the
         // create response can still be matched (via metadata.local_id = uuid).
         $generation = DB::transaction(function () use ($user, $input, $references, $estimate): Generation {
-            return $user->generations()->create([
+            $generation = $user->generations()->create([
                 'uuid' => (string) Str::uuid(),
                 'status' => GenerationStatus::Submitting,
                 'prompt' => $input['prompt'],
@@ -54,6 +54,12 @@ final class CreateGeneration
                 'estimated_charge_min_nano' => $estimate->chargeMinNano,
                 'estimated_charge_max_nano' => $estimate->chargeMaxNano,
             ]);
+
+            // Hold the maximum: the actual price can never exceed it, so a generation can't
+            // push the balance below zero. Throws (rolling the row back) if it's too low.
+            $this->ledger->reserve($generation, $estimate->chargeMaxNano);
+
+            return $generation;
         });
 
         // Dispatched only after commit so the worker can never pick up a row that

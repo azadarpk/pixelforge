@@ -10,6 +10,12 @@ export type User = {
     [key: string]: unknown;
 };
 
+export type Balance = {
+    display: string;
+    exact: string;
+};
+
 export type Auth = {
     user: User;
+    balance: Balance | null;
 };

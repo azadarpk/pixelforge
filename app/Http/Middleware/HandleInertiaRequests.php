@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Nanodollars;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -40,6 +41,11 @@ class HandleInertiaRequests extends Middleware
             'name' => config('app.name'),
             'auth' => [
                 'user' => $request->user(),
+                // Formatted on the server: the front end never handles money values.
+                'balance' => $request->user() === null ? null : [
+                    'display' => Nanodollars::format($request->user()->balance_nano),
+                    'exact' => Nanodollars::formatExact($request->user()->balance_nano),
+                ],
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

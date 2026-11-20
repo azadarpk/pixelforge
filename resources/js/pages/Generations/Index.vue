@@ -17,14 +17,14 @@ defineOptions({
     },
 });
 
-// Poll (partial reload of just this prop) only while something can still change.
+// Poll (partial reload of the list and the balance) only while something can still change.
 const hasPending = computed(() =>
     props.generations.data.some((g) => !g.is_final),
 );
 
 const { start, stop } = usePoll(
     3000,
-    { only: ['generations'] },
+    { only: ['generations', 'auth'] },
     { autoStart: false },
 );
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, useForm } from '@inertiajs/vue3';
+import { Head, Link, useForm, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import CostEstimate from '@/components/CostEstimate.vue';
 import Heading from '@/components/Heading.vue';
@@ -8,6 +8,7 @@ import InputError from '@/components/InputError.vue';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { useEstimate } from '@/composables/useEstimate';
+import { index as credits } from '@/routes/credits';
 import { create, store } from '@/routes/generations';
 
 const props = defineProps<{
@@ -42,20 +43,28 @@ const referencesValid = computed(() =>
     form.reference_images.every((url) => /^https?:\/\/\S+$/i.test(url.trim())),
 );
 
-const canSubmit = computed(
-    () =>
-        form.prompt.trim() !== '' &&
-        !promptTooLong.value &&
-        referencesValid.value &&
-        !form.processing,
-);
-
 const { estimate, loading, error } = useEstimate(() => ({
     prompt: form.prompt,
     size: form.size,
     quality: form.quality,
     reference_images: form.reference_images,
 }));
+
+const balance = computed(() => usePage().props.auth.balance);
+const cannotAfford = computed(() => estimate.value?.can_afford === false);
+// Not a form field: set by the server if the balance changed after the estimate.
+const balanceError = computed(
+    () => (form.errors as Record<string, string | undefined>).balance,
+);
+
+const canSubmit = computed(
+    () =>
+        form.prompt.trim() !== '' &&
+        !promptTooLong.value &&
+        referencesValid.value &&
+        !cannotAfford.value &&
+        !form.processing,
+);
 
 function submit(): void {
     form.submit(store());
@@ -146,12 +155,32 @@ function submit(): void {
                 />
             </fieldset>
 
-            <div class="flex items-center gap-4">
-                <Button type="submit" :disabled="!canSubmit">
-                    {{ form.processing ? 'Submitting…' : 'Generate' }}
-                </Button>
-                <p v-if="estimate" class="text-sm text-muted-foreground">
-                    At most {{ estimate.price.max }}
+            <div class="space-y-2">
+                <div class="flex items-center gap-4">
+                    <Button type="submit" :disabled="!canSubmit">
+                        {{ form.processing ? 'Submitting…' : 'Generate' }}
+                    </Button>
+                    <p v-if="estimate" class="text-sm text-muted-foreground">
+                        At most {{ estimate.price.max }}
+                        <template v-if="balance">
+                            · Balance {{ balance.display }}
+                        </template>
+                    </p>
+                </div>
+                <p
+                    v-if="cannotAfford || balanceError"
+                    class="text-sm text-destructive"
+                    role="alert"
+                >
+                    {{
+                        balanceError ??
+                        `This can cost up to ${estimate?.price.max}, which is more than your balance.`
+                    }}
+                    <Link :href="credits()" class="underline">Buy credits</Link>
+                </p>
+                <p v-else class="text-xs text-muted-foreground">
+                    We hold the maximum price while it runs and refund the
+                    difference when it finishes. Failed generations are free.
                 </p>
             </div>
         </form>
