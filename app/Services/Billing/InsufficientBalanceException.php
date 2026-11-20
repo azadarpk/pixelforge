@@ -15,8 +15,8 @@ final class InsufficientBalanceException extends RuntimeException
     ) {
         parent::__construct(sprintf(
             'This generation can cost up to %s but your balance is %s. Buy credits to continue.',
-            Nanodollars::format($requiredNano),
-            Nanodollars::format($balanceNano),
+            Nanodollars::formatUp($requiredNano),
+            Nanodollars::formatDown($balanceNano),
         ));
     }
 }

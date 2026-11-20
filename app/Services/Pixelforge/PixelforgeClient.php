@@ -40,6 +40,19 @@ final class PixelforgeClient
         return $this->send(fn () => $this->http()->get('generations/'.rawurlencode($id)));
     }
 
+    /**
+     * One page of the account's generations, newest first.
+     *
+     * @return array{data?: list<array<string, mixed>>, has_more?: bool, next_cursor?: string|null}
+     */
+    public function listGenerations(?string $cursor = null, int $limit = 100): array
+    {
+        return $this->send(fn () => $this->http()->get('generations', array_filter([
+            'limit' => $limit,
+            'cursor' => $cursor,
+        ], fn ($value) => $value !== null)));
+    }
+
     /** @return array<string, mixed> */
     public function usage(string $startDate, string $endDate): array
     {

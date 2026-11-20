@@ -10,7 +10,9 @@ use App\Models\User;
 use App\Services\Billing\InsufficientBalanceException;
 use App\Services\Billing\Ledger;
 use App\Services\Pricing\PricingCatalog;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 
 beforeEach(function () {
@@ -102,7 +104,7 @@ it('keeps balance equal to the ledger through a mixed sequence', function () {
     $failed = createMedium($this->user);
     $pending = createMedium($this->user);
 
-    $this->apply->handle($ok, succeededObject(['id' => 'gen_ok', 'usage' => ['input_text_tokens' => 4, 'output_tokens' => 1100, 'reasoning_tokens' => 200]]));
+    $this->apply->handle($ok, succeededObject(['id' => 'gen_ok', 'usage' => ['input_text_tokens' => 4, 'input_image_tokens' => 0, 'output_tokens' => 1100, 'reasoning_tokens' => 200]]));
     $this->apply->handle($ok, succeededObject(['id' => 'gen_ok'])); // duplicate: ignored
     $this->apply->handle($failed, pixelforgeObject(['id' => 'gen_failed', 'status' => 'failed', 'error' => ['code' => 'generation_failed', 'message' => 'x']]));
     $this->ledger->purchase($this->user, 1_000_000_000);
@@ -135,6 +137,42 @@ it('never writes the same ledger entry twice for a generation', function () {
         ->and($this->ledger->releaseReservation($g))->toBeTrue()
         ->and($this->ledger->releaseReservation($g))->toBeFalse();
     assertBalanceMatchesLedger($this->user);
+});
+
+it('keeps the ledger unique per generation and type in the database itself', function () {
+    $this->ledger->purchase($this->user, 1_000_000_000);
+    $g = createMedium($this->user);
+
+    expect(fn () => DB::table('ledger_entries')->insert([
+        'user_id' => $this->user->id,
+        'generation_id' => $g->id,
+        'type' => LedgerType::Reservation->value,
+        'amount_nano' => -1,
+        'created_at' => now(),
+    ]))->toThrow(QueryException::class);
+});
+
+it('charges the actual price when Pixelforge rescues a generation we gave up on', function () {
+    $this->ledger->purchase($this->user, 1_000_000_000);
+    $g = createMedium($this->user);
+
+    $this->apply->failSubmission($g, 'connection_error', "We couldn't reach Pixelforge. You were not charged.");
+    expect($this->user->fresh()->balance_nano)->toBe(1_000_000_000);
+
+    $this->apply->handle($g, succeededObject(['metadata' => ['local_id' => $g->uuid]]));
+
+    expect($g->fresh()->status)->toBe(GenerationStatus::Succeeded)
+        ->and($this->user->fresh()->balance_nano)->toBe(1_000_000_000 - 211_350_000)
+        ->and(LedgerEntry::query()->where('generation_id', $g->id)->where('type', LedgerType::Charge)->value('amount_nano'))->toBe(-211_350_000);
+    assertBalanceMatchesLedger($this->user);
+});
+
+it('creates no row and queues no job when the reservation fails', function () {
+    // The job is dispatched after the transaction commits, so a rolled-back row never gets one.
+    expect(fn () => createMedium($this->user))->toThrow(InsufficientBalanceException::class);
+
+    expect(Generation::count())->toBe(0);
+    Queue::assertNothingPushed();
 });
 
 it('sells fixed credit packs only', function () {

@@ -82,8 +82,13 @@ final class GenerationPresenter
     /** @return array{min: string, max: string, display: string, exact: string} */
     public static function range(int $minNano, int $maxNano): array
     {
-        $min = Nanodollars::format($minNano);
-        $max = Nanodollars::format($maxNano);
+        if ($minNano === $maxNano) {
+            $min = $max = Nanodollars::format($minNano);
+        } else {
+            // Round outwards: "at most" must never show less than the real maximum.
+            $min = Nanodollars::formatDown($minNano);
+            $max = Nanodollars::formatUp($maxNano);
+        }
 
         return [
             'min' => $min,

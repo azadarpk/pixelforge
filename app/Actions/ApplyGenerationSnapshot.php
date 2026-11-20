@@ -11,6 +11,7 @@ use App\Services\Billing\Ledger;
 use App\Services\Pricing\CostCalculator;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use UnexpectedValueException;
 
 /**
  * The single code path that changes a generation's status — used by the webhook,
@@ -62,7 +63,7 @@ final class ApplyGenerationSnapshot
             ]);
 
             if ($incoming === GenerationStatus::Succeeded) {
-                $this->recordSuccess($generation, $object['usage'] ?? []);
+                $this->recordSuccess($generation, $object['usage'] ?? null);
             } elseif ($incoming === GenerationStatus::Failed) {
                 $this->recordFailure(
                     $generation,
@@ -100,11 +101,19 @@ final class ApplyGenerationSnapshot
         });
     }
 
-    /** @param array<string, mixed> $usage */
-    private function recordSuccess(Generation $generation, array $usage): void
+    private function recordSuccess(Generation $generation, mixed $usage): void
     {
+        // A succeeded generation is billed by Pixelforge, so missing usage or rates must
+        // never quietly become a $0 charge. Throwing rolls back; the webhook answers 500
+        // and Pixelforge redelivers.
         foreach (CostCalculator::TOKEN_TYPES as $type) {
-            $generation->{$type} = (int) ($usage[$type] ?? 0);
+            if (! is_int($usage[$type] ?? null) || ! is_string($generation->rates[$type] ?? null)) {
+                throw new UnexpectedValueException("Succeeded generation {$generation->uuid} has no usable {$type} usage or rate.");
+            }
+        }
+
+        foreach (CostCalculator::TOKEN_TYPES as $type) {
+            $generation->{$type} = $usage[$type];
         }
 
         // The generation's own rates (fixed by Pixelforge at creation), never current pricing.

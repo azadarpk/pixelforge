@@ -27,7 +27,20 @@ final class SubmitGenerationToPixelforge implements ShouldQueue
 
     public const MAX_BACKOFF_SECONDS = 60;
 
+    /**
+     * Unexpected exceptions (a bug, a database blip) rather than Pixelforge errors, which
+     * handleError() deals with. Without a cap and a backoff the worker would retry at once,
+     * re-sending the request each time and eating the account's shared rate limit.
+     */
+    public int $maxExceptions = 3;
+
     public function __construct(public Generation $generation) {}
+
+    /** @return list<int> seconds to wait before retrying after an unexpected exception */
+    public function backoff(): array
+    {
+        return [10, 30, 60];
+    }
 
     /**
      * release() counts as an attempt, so a fixed $tries would cut off the concurrency

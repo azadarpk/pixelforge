@@ -16,7 +16,7 @@ up:
 	docker compose up -d --build
 
 down:
-	docker compose down
+	docker compose --profile tunnel down
 
 logs:
 	docker compose logs -f app queue scheduler web
@@ -38,13 +38,18 @@ fresh:
 test:
 	docker compose --profile test run --rm --build tests
 
-# Runs on the host (ngrok installed locally), not in Docker. Inspector: http://localhost:4040
+# Starts the ngrok service (profile "tunnel") and prints the webhook URL. Inspector: http://localhost:4040
 # Free ngrok accounts allow one tunnel at a time, so reuse one that's already running.
 tunnel:
 	@url=$$(curl -s http://localhost:4040/api/tunnels | grep -o '"public_url":"[^"]*"' | head -1 | cut -d'"' -f4); \
-	if [ -n "$$url" ]; then \
-		echo "ngrok is already running: $$url"; \
-		echo "Webhook URL for your local Pixelforge key: $$url/webhooks/pixelforge"; \
-	else \
-		ngrok http 8080; \
-	fi
+	if [ -z "$$url" ]; then \
+		grep -q '^NGROK_AUTHTOKEN=.\+' .env || { echo "Set NGROK_AUTHTOKEN in .env first (https://dashboard.ngrok.com/get-started/your-authtoken)."; exit 1; }; \
+		docker compose --profile tunnel up -d ngrok; \
+		for i in $$(seq 1 20); do \
+			url=$$(curl -s http://localhost:4040/api/tunnels | grep -o '"public_url":"[^"]*"' | head -1 | cut -d'"' -f4); \
+			[ -n "$$url" ] && break; sleep 1; \
+		done; \
+	fi; \
+	if [ -z "$$url" ]; then echo "ngrok didn't start: docker compose --profile tunnel logs ngrok"; exit 1; fi; \
+	echo "Tunnel: $$url"; \
+	echo "Webhook URL for your local Pixelforge key: $$url/webhooks/pixelforge"

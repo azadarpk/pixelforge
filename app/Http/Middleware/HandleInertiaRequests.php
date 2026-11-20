@@ -43,7 +43,7 @@ class HandleInertiaRequests extends Middleware
                 'user' => $request->user(),
                 // Formatted on the server: the front end never handles money values.
                 'balance' => $request->user() === null ? null : [
-                    'display' => Nanodollars::format($request->user()->balance_nano),
+                    'display' => Nanodollars::formatDown($request->user()->balance_nano),
                     'exact' => Nanodollars::formatExact($request->user()->balance_nano),
                 ],
             ],

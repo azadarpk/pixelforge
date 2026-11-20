@@ -33,8 +33,9 @@ it('estimates the worked example on the server', function () {
     $this->actingAs($this->user)
         ->postJson('/generations/estimate', validInput())
         ->assertOk()
-        ->assertJsonPath('price.min', '$0.3578')
-        ->assertJsonPath('price.max', '$0.4673')
+        // Rounded outwards: "at most" is never below the real maximum of $0.467343750.
+        ->assertJsonPath('price.min', '$0.3577')
+        ->assertJsonPath('price.max', '$0.4674')
         ->assertJsonPath('price.exact', '$0.357781250 – $0.467343750')
         ->assertJsonPath('breakdown.0.tokens', '85 – 115')
         ->assertJsonPath('breakdown.1.tokens', '1,530')
@@ -130,7 +131,7 @@ it('falls back to the last known pricing when Pixelforge is down', function () {
     $this->actingAs($this->user)
         ->postJson('/generations/estimate', validInput())
         ->assertOk()
-        ->assertJsonPath('price.max', '$0.4673');
+        ->assertJsonPath('price.max', '$0.4674');
 });
 
 it('says so when pricing is unavailable instead of guessing', function () {

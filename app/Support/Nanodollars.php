@@ -48,19 +48,35 @@ final class Nanodollars
     /** User-facing price, 4 decimals (display only — never stored or reused in arithmetic). */
     public static function format(int $nano): string
     {
-        return self::withSign($nano, 4);
+        return self::withSign($nano, 4, RoundingMode::HalfUp);
+    }
+
+    /**
+     * For "at most" amounts: rounded up, so the shown maximum is never below the real one
+     * ($0.467343750 shows as $0.4674, not $0.4673).
+     */
+    public static function formatUp(int $nano): string
+    {
+        return self::withSign($nano, 4, RoundingMode::Ceiling);
+    }
+
+    /** For "at least" amounts and balances: rounded down, so we never show more than there is. */
+    public static function formatDown(int $nano): string
+    {
+        return self::withSign($nano, 4, RoundingMode::Floor);
     }
 
     /** Exact price, 9 decimals: used in tooltips and the admin report. */
     public static function formatExact(int $nano): string
     {
-        return self::withSign($nano, 9);
+        return self::withSign($nano, 9, RoundingMode::Unnecessary);
     }
 
-    private static function withSign(int $nano, int $scale): string
+    private static function withSign(int $nano, int $scale, RoundingMode $mode): string
     {
-        $usd = self::toUsd(abs($nano), $scale);
+        // Round the signed value, so "up" and "down" keep their meaning for negatives.
+        $usd = (string) self::toDecimal($nano)->toScale($scale, $mode);
 
-        return ($nano < 0 ? '-$' : '$').$usd;
+        return str_starts_with($usd, '-') ? '-$'.substr($usd, 1) : '$'.$usd;
     }
 }

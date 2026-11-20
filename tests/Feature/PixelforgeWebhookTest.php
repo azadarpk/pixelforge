@@ -6,6 +6,8 @@ use App\Models\Generation;
 use App\Models\LedgerEntry;
 use App\Models\WebhookEvent;
 use App\Services\Pixelforge\WebhookSignature;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 
 beforeEach(function () {
     config(['services.pixelforge.webhook_secret' => TEST_WEBHOOK_SECRET]);
@@ -63,6 +65,7 @@ it('processes the same event only once', function () {
 
     expect(WebhookEvent::count())->toBe(1)
         ->and(chargeCount())->toBe(1);
+    assertBalanceMatchesLedger($this->generation->user);
 });
 
 it('charges once for two different succeeded events', function () {
@@ -83,6 +86,7 @@ it('stays succeeded when processing arrives late', function () {
 
     expect($this->generation->fresh()->status)->toBe(GenerationStatus::Succeeded)
         ->and(chargeCount())->toBe(1);
+    assertBalanceMatchesLedger($this->generation->user);
 });
 
 it('matches by metadata.local_id when the create request has not returned yet', function () {
@@ -97,6 +101,7 @@ it('matches by metadata.local_id when the create request has not returned yet', 
     expect($submitting->pixelforge_id)->toBe('gen_early')
         ->and($submitting->status)->toBe(GenerationStatus::Succeeded)
         ->and($submitting->charge_nano)->toBe(211350000);
+    assertBalanceMatchesLedger($submitting->user);
 });
 
 it('answers ping and stores nothing', function () {
@@ -119,6 +124,29 @@ it('returns 500 and rolls back the event when processing fails', function () {
 
     // The event row rolled back too, so Pixelforge's retry will be processed.
     expect(WebhookEvent::count())->toBe(0);
+});
+
+it('refuses to charge $0 for a succeeded event without usage or rates', function (array $overrides) {
+    signedWebhook(webhookEvent('generation.succeeded', succeededObject($overrides), 'evt_incomplete'))
+        ->assertStatus(500);
+
+    // Nothing recorded, so Pixelforge's redelivery is processed in full.
+    expect($this->generation->fresh()->status)->toBe(GenerationStatus::Queued)
+        ->and($this->generation->fresh()->charge_nano)->toBeNull()
+        ->and(chargeCount())->toBe(0)
+        ->and(WebhookEvent::count())->toBe(0);
+    assertBalanceMatchesLedger($this->generation->user);
+})->with([
+    'usage missing' => [['usage' => null]],
+    'a token type missing' => [['usage' => ['input_text_tokens' => 41, 'output_tokens' => 3300, 'reasoning_tokens' => 2950]]],
+    'rates missing' => [['rates' => ['input_text_tokens' => '5.00']]],
+]);
+
+it('keeps webhook event ids unique in the database itself', function () {
+    $row = ['event_id' => 'evt_dup', 'type' => 'generation.succeeded', 'payload' => '{}', 'received_at' => now()];
+    DB::table('webhook_events')->insert($row);
+
+    expect(fn () => DB::table('webhook_events')->insert($row))->toThrow(QueryException::class);
 });
 
 it('does not require CSRF or authentication', function () {

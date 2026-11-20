@@ -85,6 +85,7 @@ it('lets Pixelforge override a local submission failure that has no Pixelforge i
         ->and($g->error_message)->toBeNull()
         ->and($g->charge_nano)->toBe(211350000)
         ->and(charges($g))->toBe(1);
+    assertBalanceMatchesLedger($g->user);
 });
 
 it('never overrides a provider failure', function () {

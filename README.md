@@ -24,11 +24,12 @@ The system has five long-running parts: the web app (php-fpm + nginx), PostgreSQ
 
 ### Option A — Docker (recommended)
 
-Requirements: Docker with the Compose plugin, `make` (`sudo apt install make` on Ubuntu) and, for webhooks, [ngrok](https://ngrok.com/download) on the host.
+Requirements: Docker with the Compose plugin, `make` (`sudo apt install make` on Ubuntu) and, for webhooks, an [ngrok authtoken](https://dashboard.ngrok.com/get-started/your-authtoken).
 
 ```bash
 cp .env.example .env
-# edit .env: PIXELFORGE_API_KEY and PIXELFORGE_WEBHOOK_SECRET of your LOCAL Pixelforge key
+# edit .env: PIXELFORGE_API_KEY and PIXELFORGE_WEBHOOK_SECRET of your LOCAL Pixelforge key,
+#            and NGROK_AUTHTOKEN for webhooks
 make setup
 ```
 
@@ -42,6 +43,7 @@ make setup
 | `web`       | nginx on http://localhost:8080                                      |
 | `queue`     | `php artisan queue:work --tries=0` — **required**                   |
 | `scheduler` | `php artisan schedule:work` (reconcile every minute) — **required** |
+| `ngrok`     | profile `tunnel`, used by `make tunnel` (inspector on :4040)        |
 | `tests`     | profile `test`, used by `make test`                                 |
 
 | Command                      |                                                                                                |
@@ -53,7 +55,7 @@ make setup
 | `make migrate` / `make seed` | run migrations / seed again                                                                    |
 | `make fresh`                 | drop all tables, migrate and seed (asks first)                                                 |
 | `make test`                  | run the test suite in a container (SQLite in memory, no network)                               |
-| `make tunnel`                | `ngrok http 8080` on the host                                                                  |
+| `make tunnel`                | start the `ngrok` service and print the webhook URL                                            |
 
 For fast day-to-day coding with hot reload, use Option B.
 
@@ -82,14 +84,16 @@ ngrok http 8000                   # only for webhooks
 
 ### Receiving webhooks locally
 
-Pixelforge can't call `localhost`, so expose the app through ngrok **on the host** and point your **local** API key's webhook URL at it:
+Pixelforge can't call `localhost`, so expose the app through ngrok and point your **local** API key's webhook URL at it:
 
 ```bash
-ngrok config add-authtoken <your-token>   # once
-make tunnel                               # = ngrok http 8080, or prints the URL if ngrok is already running
+# once: NGROK_AUTHTOKEN=<your token> in .env
+make tunnel   # starts the ngrok service (or reuses a running ngrok) and prints the webhook URL
 ```
 
-1. Copy the `https://….ngrok-free.app` forwarding URL that ngrok prints (also shown at http://localhost:4040).
+Natively, run `ngrok http 8000` instead.
+
+1. Copy the `https://….ngrok-free.app/webhooks/pixelforge` URL that `make tunnel` prints (also shown at http://localhost:4040).
 2. Pixelforge dashboard → your **local** key → webhook URL: `https://<id>.ngrok-free.app/webhooks/pixelforge`.
 3. Press "Send test event": the dashboard should show a 2xx.
 
@@ -145,7 +149,7 @@ Highlights: the docs' worked example (`373875000` provider / `467343750` user, e
 ### Money
 
 - **All money is an integer number of nanodollars** (`BIGINT`, 1 USD = 1,000,000,000) in the database and in PHP. Columns end in `_nano`. No floats anywhere in the money path, and no money arithmetic in JavaScript: the server sends formatted strings.
-- `App\Support\Nanodollars` converts exact USD decimal strings to nanodollars (refusing anything below a nanodollar) and formats them (4 decimals for users with the exact 9-decimal value in a tooltip, 9 decimals in the admin report).
+- `App\Support\Nanodollars` converts exact USD decimal strings to nanodollars (refusing anything below a nanodollar) and formats them (4 decimals for users with the exact 9-decimal value in a tooltip, 9 decimals in the admin report). Ranges round outwards — the minimum down, the "at most" maximum up — and balances round down, so a displayed limit is never more optimistic than the real one.
 - `App\Services\Pricing\CostCalculator` is the only place that turns tokens into money, using `brick/math`:
     - `estimate()` — text tokens from the **Unicode** character count, `e = ceil(chars / 4)`, range `floor(e × 0.85)` … `ceil(e × 1.15)`; image tokens `765 × refs`; output from the size/quality table; reasoning min…max. All of these come from `GET /v1/pricing` (cached 10 minutes, with a "last known good" copy if Pixelforge is down; with no copy at all we refuse to estimate rather than guess).
     - `actualCost(usage, rates)` — `Σ tokens × rate / 1,000,000`, using **the generation's own `rates`**, never current pricing. It asserts the result is a whole number of nanodollars.
@@ -182,7 +186,7 @@ Because the charge happens only on the transition into `succeeded`, under a row 
 
 **Webhooks** (`POST /webhooks/pixelforge`, outside the `web` middleware group, so no session, CSRF or auth): the signature is verified against the raw body (`HMAC-SHA256("{t}.{body}")`, `hash_equals`, 300 s tolerance) before anything is decoded. Then, in one transaction, the event is inserted into `webhook_events` (`UNIQUE event_id`; a duplicate inserts nothing and returns 200) and the snapshot is applied. If applying throws, the event row rolls back too and we return 500 so Pixelforge retries. The generation is found by Pixelforge id **or** by `metadata.local_id`, because a webhook can arrive before our create request has returned.
 
-**Reconcile** (`php artisan generations:reconcile`, every minute, `withoutOverlapping`): generations in `queued`/`processing` that haven't changed for 2 minutes are fetched with `GET /v1/generations/{id}` and applied; `submitting` rows that haven't been touched for 2 minutes (the job touches its row on every try) get their submit job re-dispatched — safe because the key is reused. At most 20 API calls per run, and it stops early on a rate limit.
+**Reconcile** (`php artisan generations:reconcile`, every minute, `withoutOverlapping`): generations in `queued`/`processing` that haven't changed for 2 minutes are fetched with `GET /v1/generations/{id}` and applied; `submitting` rows that haven't been touched for 2 minutes (the job touches its row on every try) get their submit job re-dispatched — safe because the key is reused. Submissions we gave up on without learning a Pixelforge id (timeouts, crashes) in the last 2 hours are looked for in `GET /v1/generations` (newest first, at most 3 pages) by `metadata.local_id`; a match is applied as a snapshot, so a generation Pixelforge created anyway is charged even if its webhooks were lost. At most 20 API calls per run, and it stops early on a rate limit.
 
 ### Admin report
 
@@ -211,13 +215,15 @@ Pages in `resources/js/pages`: `Generations/Create.vue` (form, live Unicode char
 - **Polling, not WebSockets,** for live status: simple, no extra infrastructure, and it stops as soon as everything is final.
 - **PostgreSQL everywhere except tests.** Docker runs PostgreSQL 16 so local behaviour (row locks, `ON CONFLICT`, `SUM` on bigint) matches production. Tests use in-memory SQLite for speed; `lockForUpdate()` is a no-op there, which is fine because SQLite serialises writers anyway.
 - **A production-like Docker image.** Dependencies and built assets are baked in and opcache never re-checks files, so `make up` rebuilds after changes; the native setup is for hot-reload development. Migrations run only in the one-off `migrate` service, never on app/queue/scheduler startup, so scaled or restarted workers can't race on schema changes. php-fpm is configured with `clear_env = no`, otherwise it hides the container's environment (database and Pixelforge settings) from PHP.
-- **ngrok runs on the host, not in Compose.** It's a developer tool tied to a personal auth token and only needed for local webhooks; `make tunnel` just runs `ngrok http 8080`.
+- **ngrok is an opt-in Compose service (profile `tunnel`).** It's only needed for local webhooks and needs a personal authtoken, so plain `make up` doesn't start it. `make tunnel` reuses an ngrok that's already running, because free accounts allow one tunnel at a time.
+- **Unexpected exceptions in the submit job** (as opposed to Pixelforge errors) are retried at most 3 times with a 10/30/60 s backoff, then the generation fails as an ambiguous submission failure (which reconcile can still rescue).
+- **A `succeeded` snapshot without full usage or rates is rejected**, not charged as $0: the webhook answers 500 and Pixelforge redelivers.
 - **A `vue-tsc` quirk:** a static attribute containing `//` inside a `v-for` makes vue-tsc 3.3 lose the loop variables, so `ReferenceImagesInput` binds its placeholder from a constant.
 
 ## Known limitations
 
 - Images aren't copied: Pixelforge's signed URLs expire 24 h after completion, after which the history shows "Image expired".
-- A generation that we failed locally _without_ a Pixelforge id can only be rescued by a webhook — there is no id to poll, and Pixelforge can't list generations by metadata.
+- A generation that we failed locally _without_ a Pixelforge id is only searched for during 2 hours and within the 300 newest Pixelforge generations; after that only a webhook can still rescue it.
 - Live updates poll every 3 seconds; with many open tabs, broadcasting (e.g. Laravel Reverb) would be better.
 - No per-user rate limiting on submissions beyond the balance check and the estimate endpoint's `throttle:120,1`.
 - Reconciliation mismatches are only visible in the admin report; there's no alerting.

@@ -1,5 +1,5 @@
 # The whole system: `make setup` once, then `make up` / `make down`.
-# App: http://localhost:8080. The webhook tunnel runs on the host (`make tunnel`).
+# App: http://localhost:8080. Webhook tunnel: `make tunnel` (the ngrok service).
 
 x-app: &app
     build:
@@ -84,6 +84,20 @@ services:
         depends_on:
             migrate:
                 condition: service_completed_successfully
+
+    # `make tunnel`: a public HTTPS URL so Pixelforge webhooks reach the local app.
+    # Needs NGROK_AUTHTOKEN in .env. Inspector and current URL: http://localhost:4040
+    ngrok:
+        image: ngrok/ngrok:3-alpine
+        profiles: ['tunnel']
+        command: ['http', 'web:80']
+        environment:
+            NGROK_AUTHTOKEN: ${NGROK_AUTHTOKEN:-}
+        ports:
+            - '4040:4040'
+        depends_on:
+            - web
+        restart: unless-stopped
 
     # `make test`: in-memory SQLite and Http::fake(), so no database or Pixelforge needed.
     tests:

@@ -7,9 +7,12 @@ use App\Enums\LedgerType;
 use App\Jobs\SubmitGenerationToPixelforge;
 use App\Models\Generation;
 use App\Models\LedgerEntry;
+use App\Services\Billing\Ledger;
 use Illuminate\Contracts\Queue\Job;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 beforeEach(function () {
     config(['services.pixelforge.base_url' => 'https://pixelforge.test/v1']);
@@ -155,4 +158,78 @@ it('does nothing if the generation is no longer submitting', function () {
     runSubmitJob($this->generation);
 
     Http::assertNothingSent();
+});
+
+it('fails and logs immediately on errors that mean a bug or a bad key', function (string $code, int $status, string $level) {
+    Log::spy();
+    Http::fake(['pixelforge.test/*' => pixelforgeError($code, $status)]);
+
+    $queueJob = runSubmitJob($this->generation);
+
+    $g = $this->generation->fresh();
+    $queueJob->shouldNotHaveReceived('release');
+    Http::assertSentCount(1);
+    Log::shouldHaveReceived($level)->once();
+    expect($g->status)->toBe(GenerationStatus::Failed)
+        ->and($g->error_source)->toBe(ErrorSource::Submission)
+        ->and($g->error_code)->toBe($code)
+        ->and($g->error_message)->toContain('You were not charged')
+        ->and($g->charge_nano)->toBe(0);
+})->with([
+    'validation_failed' => ['validation_failed', 422, 'error'],
+    'idempotency_key_reused' => ['idempotency_key_reused', 409, 'error'],
+    'invalid_api_key' => ['invalid_api_key', 401, 'critical'],
+]);
+
+it('honours Retry-After on a rate limit', function () {
+    Http::fake(['pixelforge.test/*' => pixelforgeError('rate_limit_exceeded', 429, ['Retry-After' => '7'])]);
+
+    $queueJob = runSubmitJob($this->generation);
+
+    $queueJob->shouldHaveReceived('release')->once()->withArgs(fn (int $delay) => $delay >= 7 && $delay <= 9);
+    expect($this->generation->fresh()->status)->toBe(GenerationStatus::Submitting)
+        ->and($this->generation->fresh()->submit_attempts)->toBe(1);
+});
+
+it('fails the generation and returns the reservation when the queue gives up on the job', function () {
+    $ledger = app(Ledger::class);
+    $ledger->purchase($this->generation->user, 1_000_000_000);
+    $ledger->reserve($this->generation, 86_287_500);
+
+    (new SubmitGenerationToPixelforge($this->generation))->failed(new RuntimeException('worker died'));
+
+    $g = $this->generation->fresh();
+    expect($g->status)->toBe(GenerationStatus::Failed)
+        ->and($g->error_code)->toBe('submission_error')
+        ->and($g->error_message)->toContain('You were not charged')
+        ->and($g->charge_nano)->toBe(0)
+        ->and($g->user->fresh()->balance_nano)->toBe(1_000_000_000);
+    assertBalanceMatchesLedger($g->user);
+});
+
+it('backs off on unexpected exceptions and gives up after three', function () {
+    config(['queue.default' => 'database']);
+    // A response we can't apply: every attempt throws after the request was sent.
+    Http::fake(['pixelforge.test/*' => Http::response(pixelforgeObject(['status' => 'bogus']), 202)]);
+    SubmitGenerationToPixelforge::dispatch($this->generation);
+
+    $this->artisan('queue:work', ['--once' => true]);
+    expect(DB::table('jobs')->value('available_at'))->toBeGreaterThanOrEqual(now()->addSeconds(10)->getTimestamp());
+
+    // Not available yet: running the worker again must not re-send the request.
+    $this->artisan('queue:work', ['--once' => true]);
+    Http::assertSentCount(1);
+
+    $this->travel(11)->seconds();
+    $this->artisan('queue:work', ['--once' => true]);
+    expect(DB::table('jobs')->value('available_at'))->toBeGreaterThanOrEqual(now()->addSeconds(30)->getTimestamp());
+
+    $this->travel(31)->seconds();
+    $this->artisan('queue:work', ['--once' => true]);
+
+    Http::assertSentCount(3);
+    expect(DB::table('jobs')->count())->toBe(0)
+        ->and(DB::table('failed_jobs')->count())->toBe(1)
+        ->and($this->generation->fresh()->status)->toBe(GenerationStatus::Failed)
+        ->and($this->generation->fresh()->error_code)->toBe('submission_error');
 });
