@@ -144,6 +144,8 @@ npm run check             # lint + format check
 
 Highlights: the docs' worked example (`373875000` provider / `467343750` user, exact integers), the usage example (`169080000`), Unicode prompt counting, markup rounding, every Pixelforge error code, the submit job's retry/give-up paths, all the webhook scenarios (valid, bad signature, stale, missing header, tampered body, same event twice, two different `succeeded` events, `succeeded` then `processing`, arrival while still `submitting`, `ping`, processing failure → 500 and rollback), the reconcile command, the admin report's day boundaries and match/mismatch, and balance-equals-ledger after every billing test.
 
+End-to-end tests against the running stack and the **real** Pixelforge API (Playwright, in `e2e/`, not part of `make test`): `make e2e`, plus `make e2e-no-webhook` with the tunnel stopped. See [e2e/README.md](e2e/README.md).
+
 ## Architecture
 
 ### Money

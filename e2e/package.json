@@ -1,0 +1,15 @@
+{
+    "name": "pixelforge-e2e",
+    "private": true,
+    "description": "End-to-end tests against the running Docker stack and the real Pixelforge API. Not part of make test.",
+    "scripts": {
+        "test": "playwright test"
+    },
+    "devDependencies": {
+        "@playwright/test": "1.49.1",
+        "@types/node": "22.10.2",
+        "@types/pg": "8.11.10",
+        "pg": "8.13.1",
+        "typescript": "5.7.2"
+    }
+}
