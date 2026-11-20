@@ -86,7 +86,7 @@ Pixelforge can't call `localhost`, so expose the app through ngrok **on the host
 
 ```bash
 ngrok config add-authtoken <your-token>   # once
-make tunnel                               # = ngrok http 8080 (native: ngrok http 8000)
+make tunnel                               # = ngrok http 8080, or prints the URL if ngrok is already running
 ```
 
 1. Copy the `https://….ngrok-free.app` forwarding URL that ngrok prints (also shown at http://localhost:4040).

@@ -39,5 +39,12 @@ test:
 	docker compose --profile test run --rm --build tests
 
 # Runs on the host (ngrok installed locally), not in Docker. Inspector: http://localhost:4040
+# Free ngrok accounts allow one tunnel at a time, so reuse one that's already running.
 tunnel:
-	ngrok http 8080
+	@url=$$(curl -s http://localhost:4040/api/tunnels | grep -o '"public_url":"[^"]*"' | head -1 | cut -d'"' -f4); \
+	if [ -n "$$url" ]; then \
+		echo "ngrok is already running: $$url"; \
+		echo "Webhook URL for your local Pixelforge key: $$url/webhooks/pixelforge"; \
+	else \
+		ngrok http 8080; \
+	fi
