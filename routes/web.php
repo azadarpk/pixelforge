@@ -1,6 +1,8 @@
 <?php
 
+use App\Http\Controllers\Admin\ReportController;
 use App\Http\Controllers\GenerationController;
+use App\Http\Middleware\EnsureUserIsAdmin;
 use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'Welcome')->name('home');
@@ -14,6 +16,10 @@ Route::middleware(['auth'])->group(function () {
     Route::post('generations/estimate', [GenerationController::class, 'estimate'])
         ->middleware('throttle:120,1')
         ->name('generations.estimate');
+
+    Route::get('admin/report', ReportController::class)
+        ->middleware(EnsureUserIsAdmin::class)
+        ->name('admin.report');
 });
 
 require __DIR__.'/settings.php';

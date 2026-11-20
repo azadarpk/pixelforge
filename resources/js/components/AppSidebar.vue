@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
-import { History, Sparkles } from '@lucide/vue';
+import { Link, usePage } from '@inertiajs/vue3';
+import { computed } from 'vue';
+import { ChartColumn, History, Sparkles } from '@lucide/vue';
 import AppLogo from '@/components/AppLogo.vue';
 import NavMain from '@/components/NavMain.vue';
 import NavUser from '@/components/NavUser.vue';
@@ -13,10 +14,13 @@ import {
     SidebarMenuButton,
     SidebarMenuItem,
 } from '@/components/ui/sidebar';
+import { report } from '@/routes/admin';
 import { create, index } from '@/routes/generations';
 import type { NavItem } from '@/types';
 
-const mainNavItems: NavItem[] = [
+const page = usePage();
+
+const generationNavItems: NavItem[] = [
     {
         title: 'Generate',
         href: create(),
@@ -28,6 +32,15 @@ const mainNavItems: NavItem[] = [
         icon: History,
     },
 ];
+
+const mainNavItems = computed<NavItem[]>(() =>
+    page.props.auth.user?.is_admin
+        ? [
+              ...generationNavItems,
+              { title: 'Admin report', href: report(), icon: ChartColumn },
+          ]
+        : generationNavItems,
+);
 </script>
 
 <template>
