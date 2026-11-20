@@ -14,8 +14,8 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
-        $this->user('admin@example.com', 'Admin', env('SEED_ADMIN_PASSWORD', 'password'), isAdmin: true);
-        $this->user('demo@example.com', 'Demo User', env('SEED_DEMO_PASSWORD', 'password'));
+        $this->user('admin@example.com', 'Admin', env('SEED_ADMIN_PASSWORD') ?: 'password', isAdmin: true);
+        $this->user('demo@example.com', 'Demo User', env('SEED_DEMO_PASSWORD') ?: 'password');
     }
 
     private function user(string $email, string $name, string $password, bool $isAdmin = false): User

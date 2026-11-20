@@ -1,0 +1,98 @@
+# The whole system: `make setup` once, then `make up` / `make down`.
+# App: http://localhost:8080. The webhook tunnel runs on the host (`make tunnel`).
+
+x-app: &app
+    build:
+        context: .
+        target: app
+    image: pixelforge-app
+    env_file: .env
+    restart: unless-stopped
+
+services:
+    postgres:
+        image: postgres:16-alpine
+        environment:
+            POSTGRES_DB: ${DB_DATABASE:-pixelforge_app}
+            POSTGRES_USER: ${DB_USERNAME:-app}
+            POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
+        volumes:
+            - pgdata:/var/lib/postgresql/data
+        healthcheck:
+            test:
+                [
+                    'CMD-SHELL',
+                    'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}',
+                ]
+            interval: 2s
+            timeout: 5s
+            retries: 30
+        restart: unless-stopped
+
+    # One-off: the only place migrations run (never on app/queue/scheduler startup).
+    # Retries briefly because `docker compose restart` ignores the healthcheck ordering
+    # and can start this while Postgres is still booting.
+    migrate:
+        <<: *app
+        command:
+            - sh
+            - -c
+            - for i in 1 2 3 4 5 6 7 8 9 10; do php artisan migrate --force && exit 0; sleep 2; done; exit 1
+        restart: 'no'
+        depends_on:
+            postgres:
+                condition: service_healthy
+
+    app:
+        <<: *app
+        command: ['php-fpm']
+        depends_on:
+            migrate:
+                condition: service_completed_successfully
+
+    web:
+        build:
+            context: .
+            target: web
+        image: pixelforge-web
+        ports:
+            - '8080:80'
+        depends_on:
+            - app
+        restart: unless-stopped
+
+    # Required: submissions to Pixelforge and their retries run here.
+    queue:
+        <<: *app
+        command:
+            [
+                'php',
+                'artisan',
+                'queue:work',
+                '--tries=0',
+                '--sleep=1',
+                '--max-time=3600',
+            ]
+        depends_on:
+            migrate:
+                condition: service_completed_successfully
+
+    # Required: runs generations:reconcile every minute (the polling fallback).
+    scheduler:
+        <<: *app
+        command: ['php', 'artisan', 'schedule:work']
+        depends_on:
+            migrate:
+                condition: service_completed_successfully
+
+    # `make test`: in-memory SQLite and Http::fake(), so no database or Pixelforge needed.
+    tests:
+        build:
+            context: .
+            target: test
+        image: pixelforge-test
+        profiles: ['test']
+        command: ['php', 'artisan', 'test']
+
+volumes:
+    pgdata:

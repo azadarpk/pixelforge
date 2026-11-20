@@ -18,49 +18,96 @@ A Laravel + Vue 3 + Inertia (TypeScript) app for the PromptEdit take-home. Users
 
 Both start with $5.00 of credits. The admin report is at `/admin/report` (also in the sidebar for admins). On production the passwords can be overridden with `SEED_ADMIN_PASSWORD` / `SEED_DEMO_PASSWORD` when seeding.
 
-## Local setup
+## How to run
 
-Requirements: PHP 8.3+, Composer, Node 22+. SQLite works out of the box; PostgreSQL or MySQL are recommended for anything shared.
+The system has five long-running parts: the web app (php-fpm + nginx), PostgreSQL, a **queue worker** and the **scheduler**, plus a tunnel when you want webhooks locally. Without the queue worker nothing is ever submitted to Pixelforge (generations stay "Queued"). Without the scheduler the polling fallback doesn't run, so a generation whose webhook was missed never finishes.
+
+### Option A — Docker (recommended)
+
+Requirements: Docker with the Compose plugin, `make` (`sudo apt install make` on Ubuntu) and, for webhooks, [ngrok](https://ngrok.com/download) on the host.
+
+```bash
+cp .env.example .env
+# edit .env: PIXELFORGE_API_KEY and PIXELFORGE_WEBHOOK_SECRET of your LOCAL Pixelforge key
+make setup
+```
+
+`make setup` builds the images, writes an `APP_KEY` into `.env`, starts everything (the one-off `migrate` service runs the migrations) and seeds the reviewer accounts. Open http://localhost:8080 and log in as `demo@example.com` / `password`.
+
+| Service     | What it does                                                        |
+| ----------- | ------------------------------------------------------------------- |
+| `postgres`  | PostgreSQL 16, data in the `pgdata` volume (survives restarts)      |
+| `migrate`   | one-off `php artisan migrate --force`, exits with code 0            |
+| `app`       | php-fpm                                                             |
+| `web`       | nginx on http://localhost:8080                                      |
+| `queue`     | `php artisan queue:work --tries=0` — **required**                   |
+| `scheduler` | `php artisan schedule:work` (reconcile every minute) — **required** |
+| `tests`     | profile `test`, used by `make test`                                 |
+
+| Command                      |                                                                                                |
+| ---------------------------- | ---------------------------------------------------------------------------------------------- |
+| `make up`                    | rebuild and start; code and assets are baked into the image, so run it after every code change |
+| `make down`                  | stop everything (the database volume is kept)                                                  |
+| `make logs`                  | follow app, queue, scheduler and web logs                                                      |
+| `make shell`                 | shell in the app container                                                                     |
+| `make migrate` / `make seed` | run migrations / seed again                                                                    |
+| `make fresh`                 | drop all tables, migrate and seed (asks first)                                                 |
+| `make test`                  | run the test suite in a container (SQLite in memory, no network)                               |
+| `make tunnel`                | `ngrok http 8080` on the host                                                                  |
+
+For fast day-to-day coding with hot reload, use Option B.
+
+### Option B — native
+
+Requirements: PHP 8.3+, Composer, Node 22+, PostgreSQL.
 
 ```bash
 composer install && npm install
 cp .env.example .env && php artisan key:generate
-touch database/database.sqlite
+# edit .env: DB_HOST=127.0.0.1 and your PostgreSQL credentials, APP_URL=http://localhost:8000,
+#            LOG_CHANNEL=stack, and the two PIXELFORGE_* secrets
 php artisan migrate --seed
-npm run build            # or: npm run dev
 ```
 
-Run these in separate terminals:
+Then, in separate terminals:
 
 ```bash
-php artisan serve                 # http://localhost:8000
+composer run dev                  # app + Vite on http://localhost:8000
 php artisan queue:work --tries=0  # REQUIRED: submissions run in a queued job
 php artisan schedule:work         # REQUIRED: runs generations:reconcile every minute
+ngrok http 8000                   # only for webhooks
 ```
 
 `--tries=0` is intentional: the submit job bounds itself with `retryUntil()` and its own attempt cap (see below), so the worker must not cut it off after a fixed number of releases.
 
 ### Receiving webhooks locally
 
-Pixelforge can't call `localhost`, so expose the app with a tunnel and point your **local** API key's webhook URL at it:
+Pixelforge can't call `localhost`, so expose the app through ngrok **on the host** and point your **local** API key's webhook URL at it:
 
 ```bash
-ngrok http 8000
-# Pixelforge dashboard → your local key → webhook URL:
-#   https://<subdomain>.ngrok-free.app/webhooks/pixelforge
-# then "Send test event" → should show 2xx
+ngrok config add-authtoken <your-token>   # once
+make tunnel                               # = ngrok http 8080 (native: ngrok http 8000)
 ```
 
-Without a tunnel everything still works, just slower: the reconcile command polls generations that have been quiet for 2 minutes.
+1. Copy the `https://….ngrok-free.app` forwarding URL that ngrok prints (also shown at http://localhost:4040).
+2. Pixelforge dashboard → your **local** key → webhook URL: `https://<id>.ngrok-free.app/webhooks/pixelforge`.
+3. Press "Send test event": the dashboard should show a 2xx.
+
+The free ngrok URL changes every time ngrok restarts, so update the dashboard after each restart. Without a tunnel everything still works, just slower: the reconcile command polls generations that have been quiet for 2 minutes.
 
 ### Environment variables
 
-| Variable                    | Purpose                                |
-| --------------------------- | -------------------------------------- |
-| `PIXELFORGE_BASE_URL`       | `https://pixelforge.promptedit.dev/v1` |
-| `PIXELFORGE_API_KEY`        | API key for **this environment**       |
-| `PIXELFORGE_WEBHOOK_SECRET` | `whsec_…` secret of the same key       |
-| `QUEUE_CONNECTION`          | `database`                             |
+| Variable                                    | Purpose                                                     |
+| ------------------------------------------- | ----------------------------------------------------------- |
+| `PIXELFORGE_BASE_URL`                       | `https://pixelforge.promptedit.dev/v1`                      |
+| `PIXELFORGE_API_KEY`                        | API key for **this environment**                            |
+| `PIXELFORGE_WEBHOOK_SECRET`                 | `whsec_…` secret of the same key                            |
+| `QUEUE_CONNECTION`                          | `database`                                                  |
+| `DB_*`                                      | PostgreSQL; Docker defaults point at the `postgres` service |
+| `LOG_CHANNEL`                               | `stderr` in Docker so `make logs` shows job activity        |
+| `SEED_ADMIN_PASSWORD`, `SEED_DEMO_PASSWORD` | optional; default `password`                                |
+
+Every variable is listed with a comment in `.env.example`.
 
 The app timezone is fixed to `UTC` in `config/app.php`; all stored timestamps are UTC.
 
@@ -68,7 +115,7 @@ Use **one Pixelforge API key per environment** (local and production). Each key 
 
 ## Deployment
 
-Any host with PHP 8.3, a database, a queue worker and the scheduler works; Laravel Cloud is the simplest:
+Any host with PHP 8.3, a database, a queue worker and the scheduler works. Laravel Cloud is the simplest (it builds the app itself and does not use the Dockerfile):
 
 1. PostgreSQL database; set `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL`, `QUEUE_CONNECTION=database` and the three `PIXELFORGE_*` variables for a **production** API key.
 2. Build: `composer install --no-dev --optimize-autoloader && npm ci && npm run build`.
@@ -76,11 +123,14 @@ Any host with PHP 8.3, a database, a queue worker and the scheduler works; Larav
 4. Enable a queue worker (`php artisan queue:work --tries=0`) and the scheduler.
 5. In the Pixelforge dashboard, set the production key's webhook URL to `https://<domain>/webhooks/pixelforge` and press "Send test event" (expect 2xx).
 
+Alternatively, any VPS or container host can run the same `docker-compose.yml`: put HTTPS in front (e.g. Caddy or the host's load balancer — proxies are trusted), and set `APP_URL` to the public https URL, `APP_ENV=production` and `APP_DEBUG=false`.
+
 Deployed app: _add the URL here_.
 
 ## Tests and checks
 
 ```bash
+make test                 # in Docker; or natively:
 php artisan test          # Pest; Http::fake() everywhere, never hits the network
 ./vendor/bin/pint         # PHP formatting
 npm run build             # front-end build (also regenerates Wayfinder routes)
@@ -159,7 +209,9 @@ Pages in `resources/js/pages`: `Generations/Create.vue` (form, live Unicode char
 - **Fake credit packs ($1 / $5 / $10).** No payment provider; a purchase is just a `purchase` ledger entry. Seeded accounts start with $5; new sign-ups start at $0 and buy a pack.
 - **Starter-kit features trimmed** to registration and password confirmation (no 2FA, passkeys or email verification) to keep the auth surface small.
 - **Polling, not WebSockets,** for live status: simple, no extra infrastructure, and it stops as soon as everything is final.
-- **SQLite for local development and tests.** `lockForUpdate()` is a no-op on SQLite, but SQLite serialises writers anyway; production should use PostgreSQL (or MySQL), where the row locks matter.
+- **PostgreSQL everywhere except tests.** Docker runs PostgreSQL 16 so local behaviour (row locks, `ON CONFLICT`, `SUM` on bigint) matches production. Tests use in-memory SQLite for speed; `lockForUpdate()` is a no-op there, which is fine because SQLite serialises writers anyway.
+- **A production-like Docker image.** Dependencies and built assets are baked in and opcache never re-checks files, so `make up` rebuilds after changes; the native setup is for hot-reload development. Migrations run only in the one-off `migrate` service, never on app/queue/scheduler startup, so scaled or restarted workers can't race on schema changes. php-fpm is configured with `clear_env = no`, otherwise it hides the container's environment (database and Pixelforge settings) from PHP.
+- **ngrok runs on the host, not in Compose.** It's a developer tool tied to a personal auth token and only needed for local webhooks; `make tunnel` just runs `ngrok http 8080`.
 - **A `vue-tsc` quirk:** a static attribute containing `//` inside a `v-for` makes vue-tsc 3.3 lose the loop variables, so `ReferenceImagesInput` binds its placeholder from a constant.
 
 ## Known limitations
