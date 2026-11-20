@@ -9,6 +9,7 @@ use App\Http\Presenters\GenerationPresenter;
 use App\Http\Requests\GenerationRequest;
 use App\Services\Pricing\CostCalculator;
 use App\Services\Pricing\PricingCatalog;
+use App\Services\Pricing\PricingUnavailableException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -43,12 +44,18 @@ final class GenerationController extends Controller
     /** JSON price range for the form. The server is the single source of the formula. */
     public function estimate(GenerationRequest $request, PricingCatalog $pricing, CostCalculator $calculator): JsonResponse
     {
+        try {
+            $current = $pricing->current();
+        } catch (PricingUnavailableException $e) {
+            return response()->json(['message' => $e->getMessage()], 503);
+        }
+
         $estimate = $calculator->estimate(
             $request->validated('prompt'),
             $request->validated('size'),
             $request->validated('quality'),
             count($request->validated('reference_images')),
-            $pricing->current(),
+            $current,
         );
 
         return response()->json(GenerationPresenter::estimate($estimate));
@@ -56,7 +63,13 @@ final class GenerationController extends Controller
 
     public function store(GenerationRequest $request, CreateGeneration $create): RedirectResponse
     {
-        $create->handle($request->user(), $request->validated());
+        try {
+            $create->handle($request->user(), $request->validated());
+        } catch (PricingUnavailableException $e) {
+            Inertia::flash('toast', ['type' => 'error', 'message' => $e->getMessage()]);
+
+            return back();
+        }
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Generation submitted. You are only charged if it succeeds.']);
 

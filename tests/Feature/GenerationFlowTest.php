@@ -128,3 +128,21 @@ it('falls back to the last known pricing when Pixelforge is down', function () {
         ->assertOk()
         ->assertJsonPath('price.max', '$0.4673');
 });
+
+it('says so when pricing is unavailable instead of guessing', function () {
+    Queue::fake();
+    Cache::flush();
+    Http::fake(['pixelforge.test/v1/pricing' => Http::response('down', 503)]);
+
+    $this->actingAs($this->user)
+        ->postJson('/generations/estimate', validInput())
+        ->assertStatus(503)
+        ->assertJsonPath('message', fn (string $m) => str_contains($m, 'you were not charged'));
+
+    $this->actingAs($this->user)->from('/generations/create')
+        ->post('/generations', validInput())
+        ->assertRedirect('/generations/create');
+
+    expect(Generation::count())->toBe(0);
+    Queue::assertNothingPushed();
+});

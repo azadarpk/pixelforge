@@ -3,23 +3,33 @@
 namespace Database\Seeders;
 
 use App\Models\User;
-use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
 class DatabaseSeeder extends Seeder
 {
-    use WithoutModelEvents;
-
     /**
-     * Seed the application's database.
+     * Creates the reviewer accounts listed in the README. Safe to run more than once.
      */
     public function run(): void
     {
-        // User::factory(10)->create();
+        $this->user('admin@example.com', 'Admin', env('SEED_ADMIN_PASSWORD', 'password'), isAdmin: true);
+        $this->user('demo@example.com', 'Demo User', env('SEED_DEMO_PASSWORD', 'password'));
+    }
 
-        User::factory()->create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-        ]);
+    private function user(string $email, string $name, string $password, bool $isAdmin = false): User
+    {
+        $user = User::query()->firstOrNew(['email' => $email]);
+
+        if (! $user->exists) {
+            // is_admin is deliberately not mass-assignable.
+            $user->forceFill([
+                'name' => $name,
+                'password' => $password,
+                'email_verified_at' => now(),
+                'is_admin' => $isAdmin,
+            ])->save();
+        }
+
+        return $user;
     }
 }

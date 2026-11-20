@@ -23,6 +23,7 @@ final class PricingCatalog
 
     public function __construct(private readonly PixelforgeClient $client) {}
 
+    /** @throws PricingUnavailableException */
     public function current(): Pricing
     {
         $cached = Cache::get(self::CACHE_KEY);
@@ -37,7 +38,7 @@ final class PricingCatalog
             // pricing we successfully fetched. With nothing to fall back to, give up.
             $lastGood = Cache::get(self::LAST_GOOD_KEY);
             if (! is_array($lastGood)) {
-                throw $e;
+                throw new PricingUnavailableException($e);
             }
 
             Log::warning('Pixelforge pricing unavailable, using last known good pricing.', ['error' => $e->getMessage()]);

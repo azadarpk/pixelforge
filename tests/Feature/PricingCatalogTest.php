@@ -1,7 +1,7 @@
 <?php
 
-use App\Services\Pixelforge\PixelforgeException;
 use App\Services\Pricing\PricingCatalog;
+use App\Services\Pricing\PricingUnavailableException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 
@@ -26,4 +26,4 @@ it('throws when Pixelforge is down and nothing was ever cached', function () {
     Http::fake(['pixelforge.test/v1/pricing' => Http::response('down', 503)]);
 
     app(PricingCatalog::class)->current();
-})->throws(PixelforgeException::class);
+})->throws(PricingUnavailableException::class);
