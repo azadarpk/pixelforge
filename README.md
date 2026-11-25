@@ -16,7 +16,7 @@ A Laravel + Vue 3 + Inertia (TypeScript) app for the PromptEdit take-home. Users
 | Admin | `admin@example.com` | `password` |
 | Demo  | `demo@example.com`  | `password` |
 
-Both start with $5.00 of credits. The admin report is at `/admin/report` (also in the sidebar for admins). On production the passwords can be overridden with `SEED_ADMIN_PASSWORD` / `SEED_DEMO_PASSWORD` when seeding.
+Both start with $5.00 of credits. The admin report is at `/admin/report` (also in the sidebar for admins). On production the passwords come from `ADMIN_PASSWORD` / `DEMO_PASSWORD` (required there; seeding fails without them).
 
 ## How to run
 
@@ -109,7 +109,7 @@ The free ngrok URL changes every time ngrok restarts, so update the dashboard af
 | `QUEUE_CONNECTION`                          | `database`                                                  |
 | `DB_*`                                      | PostgreSQL; Docker defaults point at the `postgres` service |
 | `LOG_CHANNEL`                               | `stderr` in Docker so `make logs` shows job activity        |
-| `SEED_ADMIN_PASSWORD`, `SEED_DEMO_PASSWORD` | optional; default `password`                                |
+| `ADMIN_PASSWORD`, `DEMO_PASSWORD`           | seeded passwords; default `password`, required on production |
 
 Every variable is listed with a comment in `.env.example`.
 
@@ -130,6 +130,24 @@ Any host with PHP 8.3, a database, a queue worker and the scheduler works. Larav
 Alternatively, any VPS or container host can run the same `docker-compose.yml`: put HTTPS in front (e.g. Caddy or the host's load balancer — proxies are trusted), and set `APP_URL` to the public https URL, `APP_ENV=production` and `APP_DEBUG=false`.
 
 Deployed app: _add the URL here_.
+
+### Deploy to Render (free)
+
+`render.yaml` is a Render Blueprint: one free web service built from `Dockerfile.render` and one free PostgreSQL database. Render's free plan has no background workers, so that image runs nginx, php-fpm, the queue worker and the scheduler together under supervisord, tuned for 512 MB (php-fpm `ondemand` with at most 4 workers, `queue:work --memory=128`, 64 MB opcache). On boot its entrypoint caches config/routes/views, runs `migrate --force` and, with `SEED_ON_BOOT=true`, `db:seed --force` (it only creates missing accounts, so it is safe on every boot). The Compose setup and `Dockerfile` are unchanged.
+
+1. Push the repository to GitHub. In Render: **New → Blueprint**, pick the repository; Render reads `render.yaml`.
+2. Enter the `sync: false` values when asked:
+   - `APP_KEY`: output of `docker compose run --rm --no-deps app php artisan key:generate --show` (or `php artisan key:generate --show`).
+   - `APP_URL`: `https://<service-name>.onrender.com` (shown on the service page; update it after the first deploy if the name differs).
+   - `PIXELFORGE_API_KEY`, `PIXELFORGE_WEBHOOK_SECRET`: a **production** Pixelforge key, not the local one.
+   - `ADMIN_PASSWORD`, `DEMO_PASSWORD`: passwords for the two seeded accounts.
+3. Wait for the deploy; the health check is `/up`. Logs of all four processes are in the service's **Logs** tab.
+4. In the Pixelforge dashboard set the production key's webhook URL to `https://<service-name>.onrender.com/webhooks/pixelforge` and press "Send test event" (expect 2xx).
+
+Free-plan caveats:
+
+- **Cold starts.** The service sleeps after 15 minutes without HTTP traffic; the next request takes about a minute while the container boots. While it sleeps the queue worker and scheduler sleep too. Webhooks that arrive during that time wake it (or fail and are retried by Pixelforge), and the reconcile job polls anything still unfinished once it is awake, so no generation is lost or double-charged — only delayed.
+- **The free PostgreSQL database expires after 30 days** (Render deletes it unless upgraded). Recreate it and redeploy; migrations and seeding run on boot.
 
 ## Tests and checks
 

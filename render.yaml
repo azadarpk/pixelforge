@@ -1,0 +1,56 @@
+# Render Blueprint: one free web service (nginx + php-fpm + queue + scheduler in a
+# single container, see Dockerfile.render) and one free PostgreSQL database.
+# Values marked `sync: false` are asked for in the dashboard when the Blueprint is
+# created; they are never stored in this file.
+services:
+    - type: web
+      name: pixelforge
+      runtime: docker
+      plan: free
+      dockerfilePath: ./Dockerfile.render
+      dockerContext: .
+      healthCheckPath: /up
+      envVars:
+          - key: DATABASE_URL
+            fromDatabase:
+                name: pixelforge-db
+                property: connectionString
+          - key: DB_CONNECTION
+            value: pgsql
+          - key: APP_ENV
+            value: production
+          - key: APP_DEBUG
+            value: 'false'
+          - key: LOG_CHANNEL
+            value: stderr
+          - key: LOG_LEVEL
+            value: info
+          - key: QUEUE_CONNECTION
+            value: database
+          - key: CACHE_STORE
+            value: database
+          - key: SESSION_DRIVER
+            value: database
+          - key: SEED_ON_BOOT
+            value: 'true'
+          - key: PIXELFORGE_BASE_URL
+            value: https://pixelforge.promptedit.dev/v1
+          # Entered in the dashboard.
+          - key: APP_KEY
+            sync: false
+          - key: APP_URL
+            sync: false
+          - key: PIXELFORGE_API_KEY
+            sync: false
+          - key: PIXELFORGE_WEBHOOK_SECRET
+            sync: false
+          - key: ADMIN_PASSWORD
+            sync: false
+          - key: DEMO_PASSWORD
+            sync: false
+
+databases:
+    - name: pixelforge-db
+      plan: free
+      databaseName: pixelforge
+      user: pixelforge

@@ -10,12 +10,28 @@ use Illuminate\Database\Seeder;
 class DatabaseSeeder extends Seeder
 {
     /**
-     * Creates the reviewer accounts listed in the README. Safe to run more than once.
+     * Creates the reviewer accounts listed in the README. Safe to run on every boot:
+     * existing accounts (and their balances) are left untouched.
      */
     public function run(): void
     {
-        $this->user('admin@example.com', 'Admin', env('SEED_ADMIN_PASSWORD') ?: 'password', isAdmin: true);
-        $this->user('demo@example.com', 'Demo User', env('SEED_DEMO_PASSWORD') ?: 'password');
+        $this->user('admin@example.com', 'Admin', $this->password('ADMIN_PASSWORD'), isAdmin: true);
+        $this->user('demo@example.com', 'Demo User', $this->password('DEMO_PASSWORD'));
+    }
+
+    /**
+     * ADMIN_PASSWORD / DEMO_PASSWORD (SEED_* kept for older .env files). The "password"
+     * default is only for local use: production must set real ones.
+     */
+    private function password(string $name): string
+    {
+        $password = env($name) ?: env('SEED_'.$name);
+
+        if (! $password && app()->isProduction()) {
+            throw new \RuntimeException("Set {$name} before seeding production.");
+        }
+
+        return $password ?: 'password';
     }
 
     private function user(string $email, string $name, string $password, bool $isAdmin = false): User

@@ -1,0 +1,34 @@
+# The entrypoint replaces ${PORT} with the port Render assigns and writes this to
+# /etc/nginx/http.d/default.conf.
+server {
+    listen ${PORT} default_server;
+    server_name _;
+    root /var/www/html/public;
+    index index.php;
+
+    client_max_body_size 10m;
+
+    # Built assets are content-hashed, so they can be cached for a long time.
+    location /build/ {
+        try_files $uri =404;
+        expires 1y;
+        access_log off;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    location ~ \.php$ {
+        try_files $uri =404;
+        fastcgi_pass 127.0.0.1:9000;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+        fastcgi_read_timeout 60s;
+    }
+
+    location ~ /\.(?!well-known) {
+        deny all;
+    }
+}

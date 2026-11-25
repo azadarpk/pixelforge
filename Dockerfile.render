@@ -1,0 +1,68 @@
+# Single-container image for Render's free plan (512 MB RAM, one service).
+# nginx + php-fpm + queue worker + scheduler run together under supervisord;
+# docker/render/entrypoint.sh caches config, migrates and optionally seeds first.
+# The Docker Compose setup (Dockerfile) is unchanged and still the recommended local run.
+
+FROM composer:2 AS composer
+FROM node:22-bookworm-slim AS node
+
+# ---------------------------------------------------------------------------
+# Same build as Dockerfile's `build` stage: PHP + Node in one stage because the
+# Vite plugins (Wayfinder) run `php artisan` during the asset build. No BuildKit
+# cache mounts, so it builds on any builder.
+FROM php:8.3-cli-bookworm AS build
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=composer /usr/bin/composer /usr/bin/composer
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && echo "default_socket_timeout = 1800" > /usr/local/etc/php/conf.d/composer.ini
+
+WORKDIR /var/www/html
+
+COPY composer.json composer.lock ./
+RUN composer install --no-dev --prefer-dist --no-scripts --no-autoloader --no-interaction
+
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci --no-audit --no-fund
+
+COPY . .
+ARG VITE_APP_NAME=Pixelforge
+ENV VITE_APP_NAME=${VITE_APP_NAME}
+RUN mkdir -p storage/logs storage/framework/cache/data storage/framework/sessions \
+        storage/framework/views bootstrap/cache \
+    && composer dump-autoload --optimize --no-dev \
+    && npm run build \
+    && rm -rf node_modules
+
+# ---------------------------------------------------------------------------
+FROM php:8.3-fpm-alpine
+
+COPY --from=mlocati/php-extension-installer:2 /usr/bin/install-php-extensions /usr/local/bin/
+RUN install-php-extensions pdo_pgsql bcmath intl opcache pcntl zip \
+    && apk add --no-cache nginx supervisor
+
+# Base settings shared with the Compose image, then the 512 MB overrides on top.
+COPY docker/php/php.ini /usr/local/etc/php/conf.d/zz-app.ini
+COPY docker/php/fpm.conf /usr/local/etc/php-fpm.d/zz-app.conf
+COPY docker/render/php.ini /usr/local/etc/php/conf.d/zz-render.ini
+COPY docker/render/fpm.conf /usr/local/etc/php-fpm.d/zz-render.conf
+COPY docker/render/nginx.conf.template /etc/nginx/pixelforge.conf.template
+COPY docker/render/supervisord.conf /etc/supervisord.conf
+COPY docker/render/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+WORKDIR /var/www/html
+COPY --from=build --chown=www-data:www-data /var/www/html /var/www/html
+
+# Render sets PORT (10000 by default); this is the fallback for `docker run`.
+ENV PORT=10000
+EXPOSE 10000
+
+# Runs as root so supervisord can start nginx and php-fpm masters; php-fpm workers,
+# the queue worker and the scheduler run as www-data.
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["supervisord", "-c", "/etc/supervisord.conf"]
